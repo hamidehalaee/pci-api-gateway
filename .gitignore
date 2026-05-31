@@ -8,6 +8,8 @@ tmp/
 
 coverage.out
 *.test
+test-results/
+venom.log
 
 .idea/
 .vscode/
