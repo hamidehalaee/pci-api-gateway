@@ -1,0 +1,32 @@
+name: audit-ledger-health-e2e
+
+vars:
+  api_url: http://localhost:8080
+
+testcases:
+  - name: health_endpoint
+    steps:
+      - type: http
+        method: GET
+        url: "{{.api_url}}/health"
+        timeout: 5
+        retry: 20
+        delay: 1
+        assertions:
+          - result.statuscode ShouldEqual 200
+          - result.bodyjson.status ShouldEqual ok
+
+  - name: readiness_endpoint
+    steps:
+      - type: http
+        method: GET
+        url: "{{.api_url}}/ready"
+        timeout: 5
+        retry: 30
+        delay: 1
+        assertions:
+          - result.statuscode ShouldEqual 200
+          - result.bodyjson.status ShouldEqual ok
+          - result.bodyjson.checks.postgres ShouldEqual ok
+          - result.bodyjson.checks.redis ShouldEqual ok
+          - result.bodyjson.checks.rabbitmq ShouldEqual ok

@@ -1,0 +1,256 @@
+name: audit-ledger-events-e2e
+
+vars:
+  api_url: http://localhost:8080
+
+testcases:
+  - name: setup_run_id
+    steps:
+      - type: exec
+        script: "date +%s%N"
+        assertions:
+          - result.code ShouldEqual 0
+        vars:
+          run_id:
+            from: result.systemout
+            regex: "([0-9]+)"
+
+  - name: create_sync_event
+    steps:
+      - type: http
+        method: POST
+        url: "{{.api_url}}/audit-events"
+        timeout: 5
+        headers:
+          Content-Type: application/json
+        body: |
+          {
+            "entityType": "PaymentMethod",
+            "entityId": "pm_venom_sync_{{.setup_run_id.run_id}}",
+            "action": "UPDATED",
+            "actorId": "actor_venom_sync_{{.setup_run_id.run_id}}",
+            "actorType": "MERCHANT_ADMIN",
+            "correlationId": "corr_venom_sync_{{.setup_run_id.run_id}}",
+            "traceId": "trace_venom_sync_{{.setup_run_id.run_id}}",
+            "idempotencyKey": "idem_venom_sync_{{.setup_run_id.run_id}}",
+            "beforeSnapshot": {
+              "maskedCardNumber": "************1111",
+              "status": "ACTIVE",
+              "password": "do-not-store-me",
+              "nested": {
+                "accessToken": "access-token-secret"
+              }
+            },
+            "afterSnapshot": {
+              "maskedCardNumber": "************1111",
+              "status": "DISABLED",
+              "secretKey": "secret-key-value",
+              "events": [
+                {
+                  "apiKey": "api-key-value"
+                }
+              ]
+            },
+            "changedFields": ["status"]
+          }
+        assertions:
+          - result.statuscode ShouldEqual 201
+          - result.bodyjson.entityType ShouldEqual PaymentMethod
+          - result.bodyjson.entityId ShouldEqual pm_venom_sync_{{.setup_run_id.run_id}}
+          - result.bodyjson.action ShouldEqual UPDATED
+          - result.bodyjson.actorId ShouldEqual actor_venom_sync_{{.setup_run_id.run_id}}
+          - result.body ShouldContainSubstring "\"maskedCardNumber\":\"************1111\""
+          - result.body ShouldContainSubstring "\"password\":\"[REDACTED]\""
+          - result.body ShouldContainSubstring "\"accessToken\":\"[REDACTED]\""
+          - result.body ShouldContainSubstring "\"secretKey\":\"[REDACTED]\""
+          - result.body ShouldContainSubstring "\"apiKey\":\"[REDACTED]\""
+          - result.body ShouldNotContainSubstring do-not-store-me
+          - result.body ShouldNotContainSubstring access-token-secret
+          - result.body ShouldNotContainSubstring secret-key-value
+          - result.body ShouldNotContainSubstring api-key-value
+        vars:
+          event_id:
+            from: result.bodyjson.id
+
+  - name: get_sync_event_by_id
+    steps:
+      - type: http
+        method: GET
+        url: "{{.api_url}}/audit-events/{{.create_sync_event.event_id}}"
+        timeout: 5
+        assertions:
+          - result.statuscode ShouldEqual 200
+          - result.bodyjson.id ShouldEqual {{.create_sync_event.event_id}}
+          - result.bodyjson.entityId ShouldEqual pm_venom_sync_{{.setup_run_id.run_id}}
+          - result.body ShouldContainSubstring "\"password\":\"[REDACTED]\""
+
+  - name: idempotency_returns_existing_event
+    steps:
+      - type: http
+        method: POST
+        url: "{{.api_url}}/audit-events"
+        timeout: 5
+        headers:
+          Content-Type: application/json
+        body: |
+          {
+            "entityType": "PaymentMethod",
+            "entityId": "pm_venom_sync_{{.setup_run_id.run_id}}",
+            "action": "UPDATED",
+            "actorId": "actor_venom_sync_{{.setup_run_id.run_id}}",
+            "actorType": "MERCHANT_ADMIN",
+            "correlationId": "corr_venom_sync_{{.setup_run_id.run_id}}",
+            "traceId": "trace_venom_sync_{{.setup_run_id.run_id}}",
+            "idempotencyKey": "idem_venom_sync_{{.setup_run_id.run_id}}",
+            "beforeSnapshot": {
+              "maskedCardNumber": "************1111",
+              "status": "ACTIVE"
+            },
+            "afterSnapshot": {
+              "maskedCardNumber": "************1111",
+              "status": "DISABLED"
+            },
+            "changedFields": ["status"]
+          }
+        assertions:
+          - result.statuscode ShouldEqual 201
+          - result.bodyjson.id ShouldEqual {{.create_sync_event.event_id}}
+
+  - name: query_by_actor_filter
+    steps:
+      - type: http
+        method: GET
+        url: "{{.api_url}}/audit-events?entityType=PaymentMethod&actorId=actor_venom_sync_{{.setup_run_id.run_id}}"
+        timeout: 5
+        assertions:
+          - result.statuscode ShouldEqual 200
+          - result.body ShouldContainSubstring pm_venom_sync_{{.setup_run_id.run_id}}
+          - result.body ShouldContainSubstring actor_venom_sync_{{.setup_run_id.run_id}}
+
+  - name: reject_cvv_payload
+    steps:
+      - type: http
+        method: POST
+        url: "{{.api_url}}/audit-events"
+        timeout: 5
+        headers:
+          Content-Type: application/json
+        body: |
+          {
+            "entityType": "PaymentMethod",
+            "entityId": "pm_venom_cvv_{{.setup_run_id.run_id}}",
+            "action": "UPDATED",
+            "actorId": "actor_venom_security_{{.setup_run_id.run_id}}",
+            "actorType": "MERCHANT_ADMIN",
+            "correlationId": "corr_venom_cvv_{{.setup_run_id.run_id}}",
+            "beforeSnapshot": {
+              "cvv": "123"
+            },
+            "afterSnapshot": {
+              "status": "DISABLED"
+            },
+            "changedFields": ["status"]
+          }
+        assertions:
+          - result.statuscode ShouldEqual 400
+          - result.body ShouldContainSubstring cvv
+
+  - name: reject_unsafe_pan_payload
+    steps:
+      - type: http
+        method: POST
+        url: "{{.api_url}}/audit-events"
+        timeout: 5
+        headers:
+          Content-Type: application/json
+        body: |
+          {
+            "entityType": "PaymentMethod",
+            "entityId": "pm_venom_pan_{{.setup_run_id.run_id}}",
+            "action": "UPDATED",
+            "actorId": "actor_venom_security_{{.setup_run_id.run_id}}",
+            "actorType": "MERCHANT_ADMIN",
+            "correlationId": "corr_venom_pan_{{.setup_run_id.run_id}}",
+            "beforeSnapshot": {
+              "cardNumber": "4111111111111111"
+            },
+            "afterSnapshot": {
+              "status": "DISABLED"
+            },
+            "changedFields": ["status"]
+          }
+        assertions:
+          - result.statuscode ShouldEqual 400
+          - result.body ShouldContainSubstring pan
+
+  - name: reject_pan_changed_field
+    steps:
+      - type: http
+        method: POST
+        url: "{{.api_url}}/audit-events"
+        timeout: 5
+        headers:
+          Content-Type: application/json
+        body: |
+          {
+            "entityType": "PaymentMethod",
+            "entityId": "pm_venom_changed_pan_{{.setup_run_id.run_id}}",
+            "action": "UPDATED",
+            "actorId": "actor_venom_security_{{.setup_run_id.run_id}}",
+            "actorType": "MERCHANT_ADMIN",
+            "correlationId": "corr_venom_changed_pan_{{.setup_run_id.run_id}}",
+            "beforeSnapshot": {
+              "status": "ACTIVE"
+            },
+            "afterSnapshot": {
+              "status": "DISABLED"
+            },
+            "changedFields": ["pan"]
+          }
+        assertions:
+          - result.statuscode ShouldEqual 400
+          - result.body ShouldContainSubstring pan
+
+  - name: create_async_event
+    steps:
+      - type: http
+        method: POST
+        url: "{{.api_url}}/audit-events/async"
+        timeout: 5
+        headers:
+          Content-Type: application/json
+        body: |
+          {
+            "entityType": "PaymentMethod",
+            "entityId": "pm_venom_async_{{.setup_run_id.run_id}}",
+            "action": "CREATED",
+            "actorId": "actor_venom_async_{{.setup_run_id.run_id}}",
+            "actorType": "SERVICE",
+            "correlationId": "corr_venom_async_{{.setup_run_id.run_id}}",
+            "traceId": "trace_venom_async_{{.setup_run_id.run_id}}",
+            "idempotencyKey": "idem_venom_async_{{.setup_run_id.run_id}}",
+            "beforeSnapshot": {},
+            "afterSnapshot": {
+              "paymentMethodToken": "pm_tok_venom_{{.setup_run_id.run_id}}",
+              "maskedCardNumber": "************1111",
+              "status": "ACTIVE"
+            },
+            "changedFields": ["paymentMethodToken", "status"]
+          }
+        assertions:
+          - result.statuscode ShouldEqual 202
+          - result.bodyjson.entityId ShouldEqual pm_venom_async_{{.setup_run_id.run_id}}
+
+  - name: async_event_is_consumed_by_worker
+    steps:
+      - type: http
+        method: GET
+        url: "{{.api_url}}/audit-events?correlationId=corr_venom_async_{{.setup_run_id.run_id}}"
+        timeout: 5
+        retry: 30
+        delay: 1
+        assertions:
+          - result.statuscode ShouldEqual 200
+          - result.body ShouldContainSubstring pm_venom_async_{{.setup_run_id.run_id}}
+          - result.body ShouldContainSubstring pm_tok_venom_{{.setup_run_id.run_id}}
+          - result.body ShouldContainSubstring "\"maskedCardNumber\":\"************1111\""
