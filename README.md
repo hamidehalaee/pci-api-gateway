@@ -286,6 +286,23 @@ go test ./...
 docker compose config
 ```
 
+Venom end-to-end tests against the full Compose stack:
+
+```bash
+API_PUBLISHED_PORT=18080 \
+POSTGRES_PUBLISHED_PORT=15432 \
+REDIS_PUBLISHED_PORT=16379 \
+RABBITMQ_PUBLISHED_PORT=15673 \
+RABBITMQ_MANAGEMENT_PUBLISHED_PORT=15674 \
+docker compose --profile e2e up --build --abort-on-container-exit --exit-code-from venom venom
+```
+
+Venom end-to-end tests against an already-running local API:
+
+```bash
+venom run tests/e2e/*.venom.yml --var api_url=http://localhost:8080 --format=xml --output-dir=test-results
+```
+
 Optional PostgreSQL repository integration test:
 
 ```bash
